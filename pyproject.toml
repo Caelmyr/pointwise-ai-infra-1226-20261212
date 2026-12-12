@@ -1,0 +1,10 @@
+[project]
+name = "adledger"
+version = "0.1.0"
+description = "Multitouch attribution dedup and budget vouchers"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 import json
 from adledger.intake.contracts import canonical
+from adledger.policy import LATE_SHARD_POLICY, PROVISIONAL_SCOPE
 
 
 class Conflict(ValueError):
@@ -58,9 +59,15 @@ class LedgerState:
                 "snapshot": voucher["snapshot"],
                 "allocations": voucher["allocations"],
                 "scope": voucher["scope"],
+                "provisional": voucher["scope"] == PROVISIONAL_SCOPE,
+                "pending_shards": list(voucher["pending_shards"]),
+                "budget": voucher["budget"],
+                "budget_total": sum(voucher["allocations"].values()),
+                "supersedes": voucher["supersedes"],
             }
         return {
             "generation": self.generation,
+            "late_shard_policy": LATE_SHARD_POLICY,
             "campaign": None if self.configuration is None
             else self.configuration["campaign"],
             "cycle": None if self.configuration is None
@@ -78,15 +85,30 @@ class LedgerState:
             expected = f"{receipt['shard']}:{receipt['generation']}"
             if name != expected:
                 problems.append(f"receipt key mismatch: {name}")
-        for voucher in self.vouchers.values():
+        for digest, voucher in self.vouchers.items():
             if voucher["snapshot"] not in self.snapshots:
                 problems.append(f"missing snapshot for {voucher['ticket']}")
             if voucher["budget"] != sum(voucher["allocations"].values()):
                 problems.append(f"budget imbalance for {voucher['ticket']}")
-        for digest in self.active.values():
-            if digest not in self.vouchers:
-                problems.append(f"active voucher missing: {digest}")
-        return {"healthy": not problems, "problems": problems}
+            if voucher["scope"] == PROVISIONAL_SCOPE and not voucher["pending_shards"]:
+                problems.append(
+                    f"provisional voucher hides pending shards: {voucher['ticket']}")
+            if voucher["scope"] != PROVISIONAL_SCOPE and voucher["pending_shards"]:
+                problems.append(
+                    f"complete voucher carries pending shards: {voucher['ticket']}")
+            if voucher["supersedes"] is not None and voucher["supersedes"] not in self.vouchers:
+                problems.append(
+                    f"voucher supersedes an unknown predecessor: {voucher['ticket']}")
+            snapshot = self.snapshots.get(voucher["snapshot"])
+            if snapshot is not None and list(voucher["pending_shards"]) != list(
+                    snapshot["coverage"]["missing"]):
+                problems.append(
+                    f"voucher pending shards diverge from evidence: {voucher['ticket']}")
+        for active_digest in self.active.values():
+            if active_digest not in self.vouchers:
+                problems.append(f"active voucher missing: {active_digest}")
+        return {"healthy": not problems, "problems": problems,
+                "policy": LATE_SHARD_POLICY}
 
     def voucher_history(self):
         return [

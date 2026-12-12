@@ -26,13 +26,20 @@ CLI 使用 `python3 -m adledger op ACTION JSON`，HTTP 使用 `POST /api/ACTION`
 
 `snapshot` 取每个 shard 最新 generation，输出去重后的渠道信用、总信用、分片覆盖和来源。
 
-`release` 接收 `request` 与 `snapshot`。现有完整发布要求 click/view/exchange 全部到达；预算按渠道信用精确分配且各渠道合计等于预算。凭证绑定 snapshot、pending shards、scope 和替代关系。partial snapshot 不能走完整发布。
+`release` 接收 `request` 与 `snapshot`，只接受这两个字段。迟到分片策略固定为 `deadline-voucher`，请求携带 `policy`、`scope`、`require_complete` 等切换字段一律 400 拒收。
+
+- 快照缺 shard 时立即签发 `scope=provisional` 凭证：`pending_shards` 列出缺失分片，按当前渠道信用用最大余数法划拨整个活动预算，各渠道合计严格等于活动预算。
+- 快照完整时签发 `scope=complete` 凭证，`pending_shards` 为空；新凭证通过 `supersedes` 替代旧凭证。
+- 同一 `request` 重放返回原结果且不增加 generation；同一 request 绑定别的 snapshot 被拒。
+- 同一 snapshot 不能重复发布；已有 complete 凭证的活动周期不能再被替换。
+- 所有校验先于状态变更，发布失败不替换旧活动预算。
+- 发布结果含 `policy`、凭证、`evidence`（快照摘要）与 `budget_range`（min/max/total）。
 
 ## 读取
 
-- `status`：campaign、cycle、收据、快照、凭证与活动凭证。
-- `active`：当前预算凭证。
+- `status`：`late_shard_policy`、campaign、cycle、收据、快照、凭证与活动凭证（含 scope、provisional、pending_shards、budget 与合计）。
+- `active`：当前预算凭证（provisional 或 complete）。
 - `evidence`：按摘要读取归因快照。
-- `history`、`integrity`：事件与引用完整性。
+- `history`、`integrity`：事件与引用完整性，含凭证/证据 pending shard 一致性与预算守恒检查。
 
 HTTP 同时提供 `GET /healthz` 与 `GET /routes`。

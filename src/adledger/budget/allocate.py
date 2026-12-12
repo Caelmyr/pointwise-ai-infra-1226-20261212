@@ -2,6 +2,7 @@
 
 from adledger.budget.contracts import BudgetVoucher
 from adledger.intake.contracts import digest, key
+from adledger.policy import LATE_SHARD_POLICY, scope_for
 
 
 def allocate(budget, credits):
@@ -24,12 +25,25 @@ def allocate(budget, credits):
     return floors
 
 
-def issue(snapshot, config, request, require_complete=True, supersedes=None):
+def allocation_range(allocations):
+    """Public budget envelope: every channel amount and the conserved total."""
+    amounts = list(allocations.values())
+    if not amounts:
+        raise ValueError("allocation range requires at least one channel")
+    return {
+        "min": min(amounts),
+        "max": max(amounts),
+        "total": sum(amounts),
+    }
+
+
+def issue(snapshot, config, request, supersedes=None):
+    """Publish the single deadline-voucher policy against an evidence snapshot."""
     pending = tuple(snapshot["coverage"]["missing"])
-    if require_complete and pending:
-        raise ValueError("complete budget release requires every shard")
+    scope = scope_for(snapshot["coverage"])
     allocations = allocate(config["budget"], snapshot["credits"]["channels"])
     ticket = "BV-" + digest({
+        "policy": LATE_SHARD_POLICY,
         "request": request,
         "snapshot": snapshot["digest"],
         "allocations": allocations,
@@ -43,7 +57,7 @@ def issue(snapshot, config, request, require_complete=True, supersedes=None):
         budget=config["budget"],
         allocations=allocations,
         pending_shards=pending,
-        scope="complete" if not pending else "provisional",
+        scope=scope,
         supersedes=supersedes,
     ).as_record()
 

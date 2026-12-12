@@ -54,16 +54,34 @@ def demo(workbench):
         return workbench.execute(action, data)["result"]
 
     send("configure", config=config_record())
-    for shard in ("click", "view", "exchange"):
+
+    # exchange is late: click/view evidence is published first as a
+    # provisional deadline voucher covering the full campaign budget.
+    for shard in ("click", "view"):
         send("upload", receipt=receipt(shard))
-    evidence = send("snapshot")
-    released = send(
-        "release", request="budget-c1", snapshot=evidence["digest"])
+    partial = send("snapshot")
+    provisional = send(
+        "release", request="deadline-c1", snapshot=partial["digest"])
     restarted = Workbench(workbench.ledger.storage.path)
+    provisional_after_restart = restarted.execute("active", {})
+
+    # The late exchange shard arrives; rebuilt evidence funds a complete
+    # voucher that supersedes the provisional one.
+    send("upload", receipt=receipt("exchange"))
+    complete = send("snapshot")
+    settled = send(
+        "release", request="settle-c1", snapshot=complete["digest"])
+    settled_restart = Workbench(workbench.ledger.storage.path)
     return {
-        "evidence": evidence,
-        "voucher": released,
-        "restart_active": restarted.execute("active", {}),
+        "policy": provisional["policy"],
+        "partial_evidence": partial,
+        "provisional": provisional,
+        "restart_provisional": provisional_after_restart,
+        "complete_evidence": complete,
+        "settled": settled,
+        "restart_active": settled_restart.execute("active", {}),
+        "status": workbench.execute("status", {}),
+        "integrity": workbench.execute("integrity", {}),
     }
 
 
@@ -105,13 +123,19 @@ def fuzz(size, rounds, seed):
             raw["chunks"] = chunks
             receipts.append(receive(raw, config))
             cursor += size
+        # Shard arrival order must not change the sealed evidence either.
+        rng.shuffle(receipts)
         record = build(config, receipts)
+        reversed_record = build(config, list(reversed(receipts)))
+        if reversed_record["digest"] != record["digest"]:
+            raise ValueError("shard arrival order changed the snapshot digest")
         if baseline is None:
             baseline = record["credits"]
         if record["credits"] != baseline:
             raise ValueError("chunk grouping changed attribution credits")
     return {"trials": rounds, "size": size, "seed": seed,
-            "total_credit": baseline["total"]}
+            "total_credit": baseline["total"],
+            "invariant": "arrival order and chunking never change credit"}
 
 
 def bench(size, repeats):

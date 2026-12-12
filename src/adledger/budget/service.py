@@ -1,21 +1,35 @@
 """Public budget allocation operations."""
 
-from adledger.budget.allocate import (allocation_difference, allocation_shares,
-                                      allocate, budget_remaining, issue,
+from adledger.budget.allocate import (allocation_difference, allocation_range,
+                                      allocation_shares, allocate,
+                                      budget_remaining, issue,
                                       pending_summary,
                                       pending_channels, allocation_total,
                                       scope_balance as _scope_balance,
                                       summary, top_allocations,
                                       validate_voucher, voucher_chain,
                                       voucher_inventory, zero_channels)
+from adledger.policy import LATE_SHARD_POLICY, scope_for as _scope_for
 
 
 def split(budget, credits):
     return allocate(budget, credits)
 
 
-def release(snapshot, config, request, require_complete=True, supersedes=None):
-    return issue(snapshot, config, request, require_complete, supersedes)
+def release(snapshot, config, request, supersedes=None):
+    return issue(snapshot, config, request, supersedes)
+
+
+def policy():
+    return LATE_SHARD_POLICY
+
+
+def scope(snapshot):
+    return _scope_for(snapshot["coverage"])
+
+
+def envelope(record):
+    return allocation_range(record["allocations"])
 
 
 def validate(record):

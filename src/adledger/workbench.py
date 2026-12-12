@@ -1,10 +1,12 @@
 """Attribution operations shared by CLI and HTTP."""
 
+from adledger.budget.allocate import allocation_range
 from adledger.budget.service import release as issue_budget
 from adledger.intake.contracts import digest, integer, key, object_fields
 from adledger.intake.service import configure as configure_campaign
 from adledger.intake.service import receive, record_key
 from adledger.ledger.service import Ledger
+from adledger.policy import LATE_SHARD_POLICY, PROVISIONAL_SCOPE
 from adledger.snapshot.service import build as build_snapshot
 from adledger.snapshot.service import summary as snapshot_summary
 
@@ -59,6 +61,8 @@ def snapshot(state, raw):
 
 
 def release(state, raw):
+    # The late-shard strategy is fixed in code: no request field may select,
+    # override, or disable it. `required` rejects any extra field.
     required(raw, "request", "snapshot")
     request = key(raw["request"], "request")
     fingerprint = digest({"snapshot": raw["snapshot"]})
@@ -70,18 +74,33 @@ def release(state, raw):
     record = state.snapshots.get(raw["snapshot"])
     if record is None:
         raise ValueError("unknown attribution snapshot")
-    active_key = (
-        f"{record['campaign']}:{record['cycle']}")
-    supersedes = state.active.get(active_key)
-    voucher = issue_budget(
-        record, state.must_configure(), request,
-        require_complete=True, supersedes=supersedes)
+    active_key = f"{record['campaign']}:{record['cycle']}"
+    active_digest = state.active.get(active_key)
+    active_voucher = (None if active_digest is None
+                      else state.vouchers[active_digest])
+    if active_voucher is not None:
+        if active_voucher["scope"] != PROVISIONAL_SCOPE:
+            raise ValueError("campaign cycle already holds a complete voucher")
+        if active_voucher["snapshot"] == record["digest"]:
+            raise ValueError(
+                "snapshot already funded; upload the pending shard and "
+                "rebuild evidence before releasing again")
+    # All validation happens before any state change, so a failed release can
+    # never replace the previous campaign budget.
+    voucher = issue_budget(record, state.must_configure(), request,
+                           supersedes=active_digest)
     state.vouchers[voucher["digest"]] = voucher
     state.active[active_key] = voucher["digest"]
     result = {
+        "policy": LATE_SHARD_POLICY,
         "request": request,
         "voucher": voucher,
-        "supersedes": supersedes,
+        "supersedes": active_digest,
+        "evidence": {
+            "snapshot": record["digest"],
+            "summary": snapshot_summary(record),
+        },
+        "budget_range": allocation_range(voucher["allocations"]),
     }
     state.requests[request] = {
         "fingerprint": fingerprint,

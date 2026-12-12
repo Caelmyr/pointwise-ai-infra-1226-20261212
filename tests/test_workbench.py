@@ -15,13 +15,20 @@ class TestWorkbench(WorkbenchTest):
         self.assertEqual(restarted.execute("active", {}),
                          released["voucher"])
 
-    def test_partial_snapshot_cannot_release_budget(self):
+    def test_partial_snapshot_funds_provisional_voucher(self):
         self.send("configure", config=config_record())
         for name in ("click", "view"):
             self.send("upload", receipt=receipt(name))
         partial = self.send("snapshot")
-        with self.assertRaisesRegex(ValueError, "every shard"):
-            self.send("release", request="deadline", snapshot=partial["digest"])
+        released = self.send(
+            "release", request="deadline", snapshot=partial["digest"])
+        voucher = released["voucher"]
+        self.assertEqual(voucher["scope"], "provisional")
+        self.assertEqual(voucher["pending_shards"], ["exchange"])
+        self.assertEqual(sum(voucher["allocations"].values()), 100000)
+        self.assertEqual(released["policy"], "deadline-voucher")
+        self.assertEqual(released["budget_range"]["total"], 100000)
+        self.assertEqual(released["evidence"]["snapshot"], partial["digest"])
 
     def test_release_replay_is_idempotent(self):
         evidence = self.complete_cycle()
